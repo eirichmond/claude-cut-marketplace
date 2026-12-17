@@ -26,6 +26,13 @@ the cut onwards lives there, away from the Obsidian vault.
 python $S/shoot.py pack --director <video>.director.json -o <footage>/shoot-pack.md
 ```
 
+In the **picture-in-picture workflow** (`workflow: pip` in `pipeline.json`)
+add `--pip`. The pack then asks for the voiceover as a video file
+(`vo.mp4`), explains the `### PAUSE` lines on the VO prompter, and gives
+every screencast time as a **minimum**: record as long as the action needs,
+plus a few seconds. The edit stretches the voiceover segment to the real
+length of the screencast.
+
 The pack covers:
 - **Talking head:** read `th.prompter.md` and save the camera file as
   `aroll.*`. A second angle, if there is one, is saved as `broll.*`.
@@ -50,6 +57,9 @@ Stop here until the user says the recording is done.
 ```bash
 python $S/shoot.py scan <footage> --director <video>.director.json
 ```
+
+In the pip workflow add `--pip`: a video voiceover is registered as both
+`vo.audio` and `vo.video`, and an audio-only one is raised as a question.
 
 It writes `<footage>/shoot.draft.json` and prints what it found. It matches:
 - `aroll.*`, `broll.*` and `vo.*` or `voiceover.*`, ignoring case, `-`, `_`

@@ -23,7 +23,8 @@
     "vo": {
       "type": "object",
       "required": ["audio"],
-      "properties": {"audio": {"type": "string"}},
+      "properties": {"audio": {"type": "string"},
+                     "video": {"type": ["string", "null"], "description": "pip workflow: the voiceover recording as picture (usually the same file as audio)"}},
       "additionalProperties": false
     },
     "assets": {

@@ -2,7 +2,7 @@
 """The produce command's state engine: pipeline.json in the working folder.
 
 Usage (every command takes --dir WORKDIR, default the current folder):
-    python pipeline.py init --script SCRIPT.md [--segments b01-b08]
+    python pipeline.py init --script SCRIPT.md [--segments b01-b08] [--workflow pip]
     python pipeline.py status [--json]
     python pipeline.py next [--to STAGE] [--json]
     python pipeline.py paths
@@ -147,6 +147,27 @@ def media(p: dict) -> list[Path]:
     return out
 
 
+def workflow(p: dict) -> str:
+    """'pip' or 'two-camera', from this folder's pipeline.json."""
+    try:
+        sp = Path(p["workdir"]) / STATE
+        return json.loads(sp.read_text())["settings"].get("workflow", "two-camera")
+    except (OSError, KeyError, ValueError):
+        return "two-camera"
+
+
+def captures(p: dict) -> list[Path]:
+    """The screencast and b-roll files shoot.json names."""
+    if not p["shoot"].exists():
+        return []
+    try:
+        s = load(p["shoot"])
+    except HandoffError:
+        return []
+    return [q if q.is_absolute() else p["shoot"].parent / q
+            for q in (Path(v) for v in (s.get("assets") or {}).values() if v)]
+
+
 def spec(stage: str, p: dict) -> dict:
     """inputs (fingerprinted if present), required and optional outputs, and
     the handoff files to validate at `done`."""
@@ -179,8 +200,11 @@ def spec(stage: str, p: dict) -> dict:
                 "optional": [p["th_report"], p["vo_report"], p["vo_cut_wav"], p["offsets"]],
                 "validate": val}
     if stage == "conform":
+        # In the pip workflow the real screencast lengths set the timeline,
+        # so a new or replaced capture sends conform round again.
+        extra = [p["shoot"]] + captures(p) if workflow(p) == "pip" else []
         return {"inputs": [p["director"], p["map"], p["th_cuts"], p["th_sentences"],
-                           p["th_fcpxml"], p["vo_cuts"], p["vo_sentences"]],
+                           p["th_fcpxml"], p["vo_cuts"], p["vo_sentences"]] + extra,
                 "required": [p["plan"]], "optional": [], "validate": [p["plan"]]}
     if stage == "graphics":
         return {"inputs": [p["plan"], p["shoot"]],
@@ -219,7 +243,11 @@ def fresh(stage: str) -> dict:
     return {"status": "pending", "gate": "n/a"}
 
 
-def init(workdir: Path, script: Path, segments: str | None) -> dict:
+WORKFLOWS = ("two-camera", "pip")
+
+
+def init(workdir: Path, script: Path, segments: str | None,
+         workflow: str | None = None) -> dict:
     script = script.resolve()
     if not script.is_file():
         raise PipelineError(f"{script} doesn't exist")
@@ -231,12 +259,15 @@ def init(workdir: Path, script: Path, segments: str | None) -> dict:
                                 f"folder holds one video")
         if segments is not None:
             state["settings"]["segments"] = segments
+        if workflow is not None:
+            state["settings"]["workflow"] = workflow
         save(workdir, state)
         return state
     state = header("pipeline", {})
     del state["inputs"]
     state.update({"script": str(script), "workdir": str(workdir),
-                  "settings": {"marker_scope": "sentence", "segments": segments},
+                  "settings": {"marker_scope": "sentence", "segments": segments,
+                               "workflow": workflow or "two-camera"},
                   "stages": {s: fresh(s) for s in STAGES}})
     save(workdir, state)
     return state
@@ -447,6 +478,8 @@ def status_text(state: dict) -> str:
     lines = [f"{Path(state['script']).name} -> {state['workdir']}"]
     if state["settings"].get("segments"):
         lines[0] += f"  (segments {state['settings']['segments']})"
+    if state["settings"].get("workflow") == "pip":
+        lines[0] += "  (picture-in-picture workflow)"
     for r in evaluate(state):
         gate = "" if r["gate"] == "n/a" else f"  gate: {r['gate']}"
         why = f"  - {'; '.join(r['reasons'])}" if r["reasons"] else ""
@@ -465,6 +498,9 @@ def main() -> None:
     i = sub.add_parser("init")
     i.add_argument("--script", type=Path, required=True)
     i.add_argument("--segments")
+    i.add_argument("--workflow", choices=WORKFLOWS,
+                   help="pip: VO filmed to camera, shown picture-in-picture "
+                        "over the screencasts (default two-camera)")
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
     n = sub.add_parser("next")
@@ -483,7 +519,7 @@ def main() -> None:
     w = args.dir.resolve()
     try:
         if args.cmd == "init":
-            state = init(w, args.script, args.segments)
+            state = init(w, args.script, args.segments, args.workflow)
             print(status_text(state))
             return
         state = read(w)

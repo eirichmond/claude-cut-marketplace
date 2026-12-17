@@ -80,6 +80,25 @@ It writes three files next to the output:
   named after its cue.
 - `assemble-report.md`: what was placed, what's missing, how to import.
 
+### Picture-in-picture (`--pip`)
+
+For the pip workflow the voiceover recording is a **video** file
+(`vo.video` in `shoot.json`, or `--vo-video`). Its audio still goes on the
+VO audio track. Its picture goes on its own track above the screencasts, in
+a corner, scaled, with a short fade in and out. Where the plan has a hold
+(the voiceover is silent and the screencast carries on) there is no
+voiceover and no picture, so the screencast runs on its own.
+
+- `--pip-corner tl|tr|bl|br` (default `br`), `--pip-scale` (0.28 of the
+  frame), `--pip-margin` (0.03 of the height), `--pip-fade` (0.3 seconds, 0
+  for a hard cut).
+- Full-frame graphics and overlays move up one track so they sit over the
+  picture.
+- The fades are written as opacity keyframes. Resolve may ignore them on
+  import; the picture still cuts in and out at the right frames, and the
+  report says to check. Tell the user if it matters.
+- It refuses if the voiceover file has no picture.
+
 If the voiceover recording is stereo, a mono copy (`<name>_mono.wav`) is
 made beside it and used instead: Resolve only gives the voiceover its own
 track if its channel format differs from the camera's. The original is

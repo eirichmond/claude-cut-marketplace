@@ -495,6 +495,25 @@ def check_director(doc: dict, pe: dict, script: Script) -> list[str]:
             errs.append(f"{seg['id']}: VO segment has {len(got)} beds "
                         f"({', '.join(got)}); it needs exactly one")
 
+    for seg in doc["segments"]:
+        pauses = seg.get("pauses")
+        if not pauses:
+            continue
+        sid = seg["id"]
+        full = seg_by_id.get(sid)
+        if seg["mode"] != "vo":
+            errs.append(f"{sid}: pauses only belong on voiceover segments")
+            continue
+        a, b = full["sentences"]
+        seen = set()
+        for p in pauses:
+            if not a <= p["after"] <= b:
+                errs.append(f"{sid}: pause after sentence {p['after']} is "
+                            f"outside the segment ({a}-{b})")
+            if p["after"] in seen:
+                errs.append(f"{sid}: two pauses after sentence {p['after']}")
+            seen.add(p["after"])
+
     for jc in doc.get("judgement_calls", []):
         if jc["segment"] not in seg_by_id:
             errs.append(f"judgement_calls: unknown segment {jc['segment']}")

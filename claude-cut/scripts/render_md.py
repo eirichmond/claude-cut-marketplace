@@ -178,6 +178,8 @@ def render_director(d: dict, pe: dict, script: Script, src: Path) -> str:
                 out += [f"*Delivery:* {seg['delivery']}", ""]
             if seg.get("on_screen"):
                 out += [f"*On screen:* {seg['on_screen']}", ""]
+            for p in seg.get("pauses") or []:
+                out += [f"*Pause after sentence {p['after']}:* {p['note']}", ""]
             for c in seg_cues[seg["id"]]:
                 if c["placement"] == "bed":
                     moved = " *(reanchored, see below)*" \
