@@ -1,0 +1,8 @@
+faster-whisper
+numpy
+scipy
+rapidfuzz
+auto-editor
+jsonschema
+pyyaml
+pytest

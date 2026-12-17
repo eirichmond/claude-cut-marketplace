@@ -1,0 +1,21 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Python dependencies
+        working-directory: claude-cut
+        run: pip install -r requirements.txt
+      - name: Tests (no whisper or HyperFrames renders)
+        working-directory: claude-cut
+        run: python -m pytest -m "not slow" -q

@@ -11,6 +11,7 @@ doesn't use this file; it places the VO from the original recording.
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,29 @@ def filter_graph(ranges: list[dict], duration: float) -> tuple[str, int]:
     return ";".join(parts), len(labels)
 
 
+def ffmpeg_major() -> int:
+    """Major version of the installed ffmpeg, or 0 if it can't be read (git builds)."""
+    try:
+        out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout
+        m = re.search(r"ffmpeg version n?(\d+)", out)
+        return int(m.group(1)) if m else 0
+    except OSError:
+        return 0
+
+
+def filter_file_args(script: Path) -> list:
+    """Read the filter graph from a file on any ffmpeg.
+
+    ffmpeg 7+ dropped -filter_complex_script in favour of "-/filter_complex file";
+    ffmpeg 6 and earlier only know the old flag. An unreadable version (git
+    builds) is assumed to be recent.
+    """
+    major = ffmpeg_major()
+    if 0 < major < 7:
+        return ["-filter_complex_script", str(script)]
+    return ["-/filter_complex", str(script)]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -71,8 +95,7 @@ def main() -> None:
     try:
         res = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(args.source),
-             # ffmpeg 7+ dropped -filter_complex_script; "-/opt file" reads the value from a file.
-             "-/filter_complex", str(script), "-map", "[out]",
+             *filter_file_args(script), "-map", "[out]",
              "-c:a", "pcm_s24le", "-ar", str(info["rate"]), str(args.output)],
             capture_output=True, text=True)
     finally:
