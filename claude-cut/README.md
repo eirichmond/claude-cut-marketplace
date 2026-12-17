@@ -21,8 +21,11 @@ In a terminal:
 
 ```bash
 brew install ffmpeg node
-pip install faster-whisper numpy scipy rapidfuzz auto-editor jsonschema pyyaml
+pip install -r claude-cut/requirements.txt   # from this repo's root
 ```
+
+Check everything is in place with `python claude-cut/scripts/doctor.py`. It
+works with ffmpeg 6 and 7 or later.
 
 In Claude Code:
 
