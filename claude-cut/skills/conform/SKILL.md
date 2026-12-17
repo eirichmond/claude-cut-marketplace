@@ -49,6 +49,25 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/conform.py" \
   warning. Only use it when the user confirms a line was cut on purpose; a
   segment with nothing recorded at all still fails.
 
+## Picture-in-picture workflow
+
+When `pipeline.json` has `workflow: pip`, add `--pip --shoot <footage>/shoot.json`.
+Each VO segment is then stretched to the **real length of its screencast**
+(the bed's file in `shoot.json`), because the presenter reads word for word
+and pauses wherever the screen needs a moment:
+
+- If the screencast is longer than the voiceover, the extra time becomes
+  silent **holds** (`holds` on the segment in the plan), placed after the
+  sentences the director marked with `pauses` (shared out by `weight`), or
+  at the end of the segment if it has none. Each hold gets a cyan HOLD
+  marker.
+- If it's shorter, nothing is added and conform warns "the picture runs out
+  before the voiceover ends". That needs a longer screencast or a shorter
+  segment.
+- A screencast not in `shoot.json` yet gets a warning and no hold. Run
+  conform again once it's registered; the pipeline marks conform stale when
+  `shoot.json` or a capture changes.
+
 ## When it fails
 
 Conform refuses to guess. It lists every problem and writes nothing. Explain

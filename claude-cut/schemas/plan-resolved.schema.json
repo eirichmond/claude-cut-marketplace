@@ -33,6 +33,15 @@
           "sentences": {"$ref": "_defs.schema.json#/$defs/sentenceRange"},
           "tl": {"$ref": "#/$defs/tl"},
           "th_tl": {"$ref": "#/$defs/tl"},
+          "holds": {
+            "description": "VO segments, pip workflow: stretches where the voiceover is silent and the screencast carries on. at is the timeline frame the hold starts, frames its length, after the script sentence it follows. The segment's tl includes them.",
+            "type": "array",
+            "items": {"type": "object", "required": ["at", "frames", "after"],
+                      "properties": {"at": {"type": "integer", "minimum": 0},
+                                     "frames": {"type": "integer", "minimum": 1},
+                                     "after": {"type": "integer", "minimum": 1}},
+                      "additionalProperties": false}
+          },
           "source": {
             "type": "object", "required": ["file", "ranges"],
             "properties": {

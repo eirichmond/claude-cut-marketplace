@@ -95,6 +95,11 @@ Blue markers are chapters, red ones need a look (missing footage,
 something to check), and yellow ones are sound effects and anything left to
 do by hand, like zooms and blurs.
 
+**Shooting picture-in-picture instead?** If you film the voiceover to
+camera and show it as a small window over separately recorded screencasts,
+start with `claude-produce ~/vault/videos/my-video.md --workflow pip` and
+read "Picture-in-picture workflow" under Advanced.
+
 **Handy anytime**, from the footage folder:
 
 ```bash
@@ -157,6 +162,35 @@ Each stage is also a skill you can run on its own, e.g.
 `/claude-cut:paper-edit` on a script, or `/claude-cut:shoot` for a shoot pack.
 Every file carries the hashes of what it was made from, so a stage run
 against stale inputs says so instead of producing a quietly wrong edit.
+
+### Picture-in-picture workflow
+
+The original workflow assumes two synced cameras on the talking head and a
+voiceover that is audio only. `--workflow pip` (set once, when the video is
+started) is the alternative: the talking heads are the A-roll, and the
+voiceover is **filmed to camera** and shown as a small corner window over
+each screencast, which you record separately from the shoot pack. The
+setting is kept in `pipeline.json`; the original workflow stays the default.
+
+What changes:
+
+- **Director:** a VO segment can carry `pauses`, places where the screen
+  needs a moment. `vo.prompter.md` shows each as a `### PAUSE: <note>` line.
+- **Shoot pack:** asks for `vo.mp4` (picture and sound) and treats each
+  screencast time as a minimum. Record as long as the action takes, plus a
+  few seconds.
+- **Recording:** read the VO word for word. At a PAUSE line, stop talking
+  and wait as long as the screen needs. You don't have to hurry or time it.
+  "Retake cut" works as before.
+- **Conform** (`--pip --shoot`): each VO segment is stretched to the real
+  length of its screencast. The extra time is a silent hold at your pauses
+  (or at the end of the segment), marked in cyan. If a screencast is
+  shorter than the voiceover over it, you get a warning instead.
+- **Assemble** (`--pip`): your picture sits in a corner above the
+  screencast, fading out during each hold. `--pip-corner`, `--pip-scale`,
+  `--pip-margin` and `--pip-fade` set where and how big. Fades are written
+  as opacity keyframes, which Resolve may ignore on import; the picture still
+  cuts in and out in the right places.
 
 ### The timeline
 
@@ -254,6 +288,12 @@ report, instead of a Resolve timeline.
   sentence began, instead of everything since the last pause (the default,
   `chunk`). Use it if you restart from the fluffed line rather than the
   paragraph; the full pipeline always does.
+
+### What's new in 0.7
+
+- **Picture-in-picture workflow** (`--workflow pip`): voiceover filmed to
+  camera, shown over the screencasts, with director pauses and screencast
+  lengths that set the timing. The two-camera workflow is unchanged.
 
 ### What's new in 0.6
 

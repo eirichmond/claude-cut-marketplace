@@ -14,6 +14,9 @@ approach as the B-roll graft) and writes:
                              lane 2   screen-recording / b-roll beds
                              lane 3   rendered full-frame graphics
                              lane 4   rendered overlays (alpha)
+                             (with --pip: lane 3 is the voiceover picture,
+                             in a corner over the screencast, and the
+                             graphics move up to lanes 4 and 5)
                              lane -1  VO audio, from the original recording
                              lane -2  the sound-effects stem, from 0:00
   <video>_markers.edl        chapters (blue), CHECK points, missing assets
@@ -54,6 +57,9 @@ from validate import validate_file
 GAP_START = Fraction(3600)
 BED_LANE = "2"
 GFX_LANES = {"full": "3", "overlay": "4"}
+PIP_GFX_LANES = {"full": "4", "overlay": "5"}
+PIP_LANE = "3"
+CORNERS = {"tl": (-1, 1), "tr": (1, 1), "bl": (-1, -1), "br": (1, -1)}
 VO_LANE = "-1"
 SFX_LANE = "-2"
 GRAPHIC_KINDS = ("mg", "lt", "chapter", "callout")
@@ -230,6 +236,66 @@ class Timeline:
     def write(self, path: Path) -> None:
         ET.indent(self.tree)
         self.tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
+
+def vo_pieces(seg: dict, frames) -> list[tuple[int, int, int]]:
+    """A VO segment as speech pieces: (timeline frame, length, source frame).
+    Walks the kept ranges and steps over the plan's holds, where the
+    voiceover is silent and the screencast carries on."""
+    holds = sorted(seg.get("holds", []), key=lambda h: h["at"])
+    f, pieces = seg["tl"][0], []
+    for a, b in seg["source"]["ranges"]:
+        src, left = frames(a), frames(b) - frames(a)
+        while left > 0:
+            if holds and holds[0]["at"] <= f:
+                f += holds.pop(0)["frames"]
+                continue
+            take = left if not holds or holds[0]["at"] >= f + left \
+                else holds[0]["at"] - f
+            pieces.append((f, take, src))
+            f, src, left = f + take, src + take, left - take
+    for h in holds:                     # a hold at the very end
+        f += h["frames"]
+    if f != seg["tl"][1]:
+        raise AssembleError(f"{seg['id']}: VO ranges and holds give "
+                            f"{f - seg['tl'][0]} frames, the plan "
+                            f"{seg['tl'][1] - seg['tl'][0]}")
+    return pieces
+
+
+def has_video(path: Path) -> bool:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=codec_type", "-of", "csv=p=0",
+                        str(path)], capture_output=True, text=True)
+    return "video" in r.stdout
+
+
+def pip_position(corner: str, scale: float, margin: float,
+                 width: int, height: int) -> str:
+    """FCPXML position of a scaled picture in a corner. Units are percent of
+    the frame height, so the frame is 100 high and 100 * aspect wide."""
+    sx, sy = CORNERS[corner]
+    half_w, half_h = 50 * width / height, 50.0
+    x = sx * (half_w - scale * half_w - 100 * margin)
+    y = sy * (half_h - scale * half_h - 100 * margin)
+    return f"{x:.3f} {y:.3f}"
+
+
+def style_pip(clip, start: Fraction, length: Fraction, fade: Fraction,
+              pos: str, scale: float) -> None:
+    """Corner, size and a fade in and out. Keyframes sit in the clip's own
+    time, which begins at its start attribute."""
+    ET.SubElement(clip, "adjust-transform", {
+        "position": pos, "scale": f"{scale:.4f} {scale:.4f}"})
+    fade = min(fade, length / 2)
+    if fade <= 0:
+        return
+    blend = ET.SubElement(clip, "adjust-blend", {"amount": "1"})
+    anim = ET.SubElement(ET.SubElement(blend, "param", {"name": "amount"}),
+                         "keyframeAnimation")
+    for t, v in ((0, "0"), (fade, "1"), (length - fade, "1"), (length, "0")):
+        ET.SubElement(anim, "keyframe", {"time": rt(start + t), "value": v})
 
 
 # --- markers ------------------------------------------------------------------
@@ -433,32 +499,53 @@ def assemble(args) -> dict:
         tl.root = tl.tree.getroot()
     tl.reindex()
 
+    lanes = PIP_GFX_LANES if args.pip else GFX_LANES
+
     # --- lane -1: the VO, from the original recording --------------------------
     vo_segs = [s for s in plan["segments"] if s["mode"] == "vo"]
-    vo_clips = 0
+    vo_clips = pip_clips = 0
+    report_holds: list = []
+    pip_asset = None
+    pip_pos = ""
+    fade = Fraction(args.pip_fade).limit_denominator(1000)
     if vo_segs:
         vo = rel(base, args.vo or shoot.get("vo", {}).get("audio"))
         if not vo or not vo.exists():
             raise AssembleError("there are VO segments but no VO recording "
                                 "(--vo, or vo.audio in shoot.json)")
+        if args.pip:
+            vpath = rel(base, args.vo_video or shoot.get("vo", {}).get("video")) or vo
+            if not has_video(vpath):
+                raise AssembleError(f"--pip needs the voiceover as a video "
+                                    f"file, and {vpath.name} has no picture "
+                                    f"(vo.video in shoot.json, or --vo-video)")
+            pip_asset = tl.add_video_asset(vpath)
+            pip_pos = pip_position(args.pip_corner, args.pip_scale,
+                                   args.pip_margin, plan["timeline"]["width"],
+                                   plan["timeline"]["height"])
         vo = mono_vo(vo, report) if not args.keep_stereo_vo else vo
         vid, vdur = tl.add_audio_asset(vo)
         last = max(r[1] for s in vo_segs for r in s["source"]["ranges"])
         if Fraction(last).limit_denominator(10**6) > vdur + tl.T(1):
             raise AssembleError(f"{vo.name} is {float(vdur):.1f}s long but the "
                                 f"plan uses it up to {last:.1f}s: wrong file?")
+        frames = tl.frames
         for s in vo_segs:
-            f = s["tl"][0]
-            for a, b in s["source"]["ranges"]:
-                fa, fb = tl.frames(a), tl.frames(b)
-                tl.connect(f, fb - fa, {"ref": vid, "lane": VO_LANE,
-                                        "name": f"VO {s['id']}",
-                                        "start": rt(tl.T(fa))})
-                f += fb - fa
+            for f, n, src in vo_pieces(s, frames):
+                tl.connect(f, n, {"ref": vid, "lane": VO_LANE,
+                                  "name": f"VO {s['id']}",
+                                  "start": rt(tl.T(src))})
                 vo_clips += 1
-            if f != s["tl"][1]:
-                raise AssembleError(f"{s['id']}: VO ranges give {f - s['tl'][0]} "
-                                    f"frames, the plan {s['tl'][1] - s['tl'][0]}")
+                if pip_asset:
+                    pid, ptc, _ = pip_asset
+                    start = ptc + tl.T(src)
+                    clip = tl.connect(f, n, {"ref": pid, "lane": PIP_LANE,
+                                             "name": f"PiP {s['id']}",
+                                             "start": rt(start),
+                                             "srcEnable": "video"})
+                    style_pip(clip, start, tl.T(n), fade, pip_pos, args.pip_scale)
+                    pip_clips += 1
+            report_holds += [h for h in s.get("holds", [])]
 
     # --- lane 2: beds and cutaways, markers for everything else ---------------
     assets = shoot.get("assets", {})
@@ -493,7 +580,7 @@ def assemble(args) -> dict:
             r = gfx["renders"][c["id"]]
             path = (gfx["dir"] / r["file"]).resolve()
             aid, tc0, _ = tl.add_video_asset(path)
-            tl.connect(a, b - a, {"ref": aid, "lane": GFX_LANES[r["layer"]],
+            tl.connect(a, b - a, {"ref": aid, "lane": lanes[r["layer"]],
                                   "name": c["id"], "start": rt(tc0),
                                   "srcEnable": "video"})
             placed_gfx[r["layer"]] += 1
@@ -537,6 +624,7 @@ def assemble(args) -> dict:
                                   f"{out.stem} markers")
     return {"fcpxml": out, "edl": edl, "report": report, "missing": missing,
             "short": short, "beds": placed_beds, "vo_clips": vo_clips,
+            "pip_clips": pip_clips, "holds": report_holds,
             "markers": n_markers, "plan": plan, "gfx": gfx, "placed_gfx": placed_gfx,
             "stem": stem}
 
@@ -553,6 +641,14 @@ def write_report(path: Path, r: dict) -> None:
              f"{th} talking-head and {vo} voiceover segments",
              f"- Voiceover: {r['vo_clips']} clips on its own audio track",
              f"- Screen recordings and b-roll placed: {r['beds']}"]
+    if r["pip_clips"]:
+        held = sum(h["frames"] for h in r["holds"]) / fps
+        lines += [f"- Picture-in-picture: {r['pip_clips']} clips of the "
+                  f"voiceover video in a corner over the screencasts "
+                  f"(the track above them), faded in and out; "
+                  f"{len(r['holds'])} holds ({float(held):.1f}s) where the "
+                  f"screencast runs on without it. Check the fades after "
+                  f"import: if Resolve ignored them, add them by hand."]
     gfx = r["gfx"]
     if gfx:
         n = r["placed_gfx"]
@@ -610,6 +706,19 @@ def main() -> None:
     ap.add_argument("--vo", type=Path, help="overrides vo.audio in shoot.json")
     ap.add_argument("--broll", type=Path, help="overrides th.broll")
     ap.add_argument("--offsets", type=Path, help="overrides th.offsets")
+    ap.add_argument("--pip", action="store_true",
+                    help="picture-in-picture: the voiceover recording's picture "
+                         "sits in a corner over each screencast, fading out "
+                         "where the plan holds the screencast on its own")
+    ap.add_argument("--vo-video", type=Path,
+                    help="the voiceover as video, if not vo.video / vo.audio")
+    ap.add_argument("--pip-corner", choices=sorted(CORNERS), default="br")
+    ap.add_argument("--pip-scale", type=float, default=0.28,
+                    help="size as a fraction of the frame (default 0.28)")
+    ap.add_argument("--pip-margin", type=float, default=0.03,
+                    help="gap to the frame edge, as a fraction of the height")
+    ap.add_argument("--pip-fade", type=float, default=0.3,
+                    help="seconds to fade in and out (0 for a hard cut)")
     ap.add_argument("--keep-stereo-vo", action="store_true",
                     help="use a stereo VO file as-is (it may share A1)")
     ap.add_argument("--graphics", type=Path,

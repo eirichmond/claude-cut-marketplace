@@ -56,7 +56,16 @@ def prompter_text(mode: str, title: str, source: str, segments: list[dict],
         for key, label in (("on_screen", "On screen"), ("delivery", "Delivery")):
             if seg.get(key):
                 out += [f"### {label}: {' '.join(seg[key].split())}", ""]
-        for para in script.paragraphs(*seg["sentences"]):
+        a, b = seg["sentences"]
+        start = a
+        # Pauses (pip workflow, VO only): a heading after the sentence, so
+        # take matching ignores it and the presenter sees where to stop.
+        for p in sorted(seg.get("pauses") or [], key=lambda p: p["after"]):
+            for para in script.paragraphs(start, p["after"]):
+                out += [para, ""]
+            out += [f"### PAUSE: {' '.join(p['note'].split())}", ""]
+            start = p["after"] + 1
+        for para in script.paragraphs(start, b):
             out += [para, ""]
     return "\n".join(out).rstrip() + "\n"
 

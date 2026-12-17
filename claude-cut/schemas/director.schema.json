@@ -60,6 +60,33 @@
           },
           "on_screen": {
             "type": "string"
+          },
+          "pauses": {
+            "description": "VO segments only, in the picture-in-picture workflow: places where the presenter stops talking while the screen carries on. 'after' is the script sentence the pause follows. 'note' is printed on the VO prompter. 'weight' shares out any extra screencast time between pauses (default 1).",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "after",
+                "note"
+              ],
+              "properties": {
+                "after": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "weight": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

@@ -1,6 +1,6 @@
 ---
 description: Run the claude-cut pipeline for one video, from the footage folder. It goes paper edit, director, shoot, cut, conform, graphics, assemble, stopping at each human gate and resuming where it left off.
-argument-hint: "[script.md] [--from STAGE] [--to STAGE] [--status] [--segments b01-b08]"
+argument-hint: "[script.md] [--from STAGE] [--to STAGE] [--status] [--segments b01-b08] [--workflow pip]"
 ---
 
 # Produce: the whole pipeline, one gate at a time
@@ -22,6 +22,13 @@ is `${CLAUDE_PLUGIN_ROOT}/scripts`, and `P` is `python $S/pipeline.py`.
   `P init --script <script.md> [--segments b01-b08]`.
   - `--segments` is only for a partial recording, such as a test pass or a
     video shot in chunks.
+  - `--workflow pip` is for the picture-in-picture way of shooting: talking
+    heads to camera, and the voiceover filmed to camera too, shown as a small
+    window over separately recorded screencasts. Without it the video uses
+    the original two-camera workflow (a synced second angle, voiceover as
+    audio only). If the user describes the pip way of shooting and didn't
+    pass the flag, use it. The setting is kept in `pipeline.json`
+    (`settings.workflow`); `P status` shows it.
   - Tell the user the working folder and the script it's tied to.
 - **If there is one:** `P status`. A `--segments` argument updates the
   setting (`P init --script <same script> --segments …`).
@@ -63,10 +70,12 @@ from `P paths`.
   - write `director` with `--render`, then `build_prompters.py` (the prompters
     and map land next to it).
 - **shoot** follows the `shoot` skill. `next` gives the `step`:
-  - `pack`: `shoot.py pack --director <director> -o <shoot_pack>`. Summarise
+  - `pack`: `shoot.py pack --director <director> -o <shoot_pack>` (add `--pip`
+    in the pip workflow). Summarise
     it for the user, then run `P wait shoot --reason "recording from the
     shoot pack"` and **stop**: they go and record.
-  - `register`: `shoot.py scan <workdir> --director <director>`. Resolve the
+  - `register`: `shoot.py scan <workdir> --director <director>` (add `--pip`
+    in the pip workflow, where the voiceover must be a video file). Resolve the
     questions with the user, then `shoot.py write`, then `P done shoot`.
 - **cut** follows the `edit-takes` skill's pipeline use, with its files in
   `th_dir` and `vo_dir`:
@@ -83,13 +92,23 @@ from `P paths`.
 - **conform** follows the `conform` skill:
   - `conform.py --director <director> --map <map> --th <th_dir> --th-fcpxml <th_fcpxml> --vo <vo_dir> -o <plan>`;
   - add `--segments` from the settings if set;
-  - add `--allow-missing` only if the user confirms a line was dropped on purpose.
+  - add `--allow-missing` only if the user confirms a line was dropped on purpose;
+  - in the pip workflow add `--pip --shoot <shoot>`: each VO segment is
+    stretched to its screencast's real length, with a silent hold at the
+    director's pauses. Read its warnings aloud: "isn't captured yet" means
+    conform should run again once the file is in `shoot.json`, and "picture
+    runs out" means the screencast is shorter than the voiceover over it.
 - **graphics** follows the `graphics` skill, with the working folder as `$W`:
   - run its steps 1 to 6 (set-up to render);
   - then `P done graphics`. Its gate is the review (section 4).
 - **assemble** follows the `assemble` skill:
   - `assemble.py --plan <plan> --shoot <shoot> -o <assembled>`;
-  - add `--offsets <offsets>` if that file exists. The graphics are picked
+  - add `--offsets <offsets>` if that file exists (two-camera only);
+  - in the pip workflow add `--pip`. The voiceover's picture goes in a
+    corner over each screencast, fading out at the holds. `--pip-corner`
+    (tl, tr, bl, br; default br), `--pip-scale` (0.28), `--pip-margin` (0.03)
+    and `--pip-fade` (0.3 seconds) change how it looks. Ask the user if
+    they want something other than the defaults. The graphics are picked
     up from `graphics/`.
   - Never pass `--allow-unreviewed` from produce. The graphics gate has
     already passed.

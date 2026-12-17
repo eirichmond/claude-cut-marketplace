@@ -170,6 +170,35 @@ The paper edit's picture is one piece of evidence to weigh. The "if in doubt,
 talking head" rule and the talking-head list above still apply to a beat
 with a bed: keep it on camera and retime the bed into a cutaway.
 
+## Step 4b. Pauses (picture-in-picture workflow only)
+
+When `pipeline.json` says `workflow: pip`, the presenter films the voiceover
+to camera and it sits as a small window over the screencast. Real
+screencasts rarely take exactly as long as the words over them, so give
+every VO segment where the screen needs a moment (a page loading, a long
+install, a result appearing) a **pause**: a place to stop talking while the
+screen carries on.
+
+```json
+{ "id": "b05", "beat": "b05", "mode": "vo",
+  "pauses": [ { "after": 17, "note": "wait for the import to finish" },
+              { "after": 19, "note": "let the preview load", "weight": 2 } ] }
+```
+
+- `after` is the script sentence the pause follows; it must be inside the
+  segment.
+- `note` is printed on the VO prompter as a `### PAUSE:` line. The presenter
+  reads word for word and stops there. Keep it to what happens on screen.
+- `weight` (optional, default 1) shares out extra screencast time when there
+  are several pauses in one segment.
+- A segment with no pauses still gets a hold at its very end if the
+  screencast runs longer than the voiceover.
+- Pause lengths are never written down: the edit takes the real length of
+  the screencast, so the presenter can pause as long as they need.
+
+Don't add a pause just because a segment is VO. Add one where something on
+screen genuinely takes time.
+
 ## Step 5. Write, validate, build the prompters
 
 Write the body (no `schema`, `created` or `inputs`) to a draft file in your
@@ -214,8 +243,9 @@ names, the summary line from `write_handoff.py` (splits, director beds,
 reanchors), and the judgement calls. Remind them:
 
 - Record the talking heads from `th.prompter.md` in one sitting and the
-  voiceovers from `vo.prompter.md` as **one continuous audio file**, reading
-  straight through in order.
+  voiceovers from `vo.prompter.md` as **one continuous file**, reading
+  straight through in order. It is audio only in the two-camera workflow;
+  in the pip workflow it is filmed to camera (picture and sound).
 - Say "retake cut" before going again, as usual, with a clear pause either
   side, then restart from the fluffed sentence or the paragraph, whichever
   is natural. The pipeline's cut keeps good lines said in the same breath

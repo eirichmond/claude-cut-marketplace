@@ -113,7 +113,7 @@ def suggested_name(c: dict) -> str:
 
 # --- pack ------------------------------------------------------------------------
 
-def pack(director_path: Path) -> str:
+def pack(director_path: Path, pip: bool = False) -> str:
     info = captures(director_path)
     th = [s for s in info["segments"] if s["mode"] == "th"]
     vo = [s for s in info["segments"] if s["mode"] == "vo"]
@@ -126,6 +126,8 @@ def pack(director_path: Path) -> str:
                 f"Read **`{info['prompters'].get('th', 'th.prompter.md')}`** top to "
                 f"bottom: {len(th)} segments, about {info['words']['th']} words "
                 f"(roughly {mmss(info['words']['th'] * 60 / WPM)} spoken).", "",
+                "- [ ] Save the camera file as **`aroll`** (e.g. `aroll.MP4`)."
+                if pip else
                 "- [ ] Save the camera file as **`aroll`** (e.g. `aroll.MP4`), and a "
                 "second angle, if you shoot one, as **`broll`**.", ""]
         n += 1
@@ -133,8 +135,23 @@ def pack(director_path: Path) -> str:
         out += [f"## {n}. Voiceover", "",
                 f"Read **`{info['prompters'].get('vo', 'vo.prompter.md')}`**: "
                 f"{len(vo)} segments, about {info['words']['vo']} words (roughly "
-                f"{mmss(info['words']['vo'] * 60 / WPM)}).", "",
-                "- [ ] Save it as **`vo.wav`**.", ""]
+                f"{mmss(info['words']['vo'] * 60 / WPM)}).", ""]
+        if pip:
+            pauses = sum(len(s.get("pauses") or []) for s in vo)
+            out += ["Film this on camera, in one continuous take, reading from "
+                    "the prompter. It is shown as a small picture over each "
+                    "screencast, so look at the lens whenever you want to "
+                    "address the viewer.", "",
+                    "- [ ] Save it as **`vo.mp4`** (or `.mov`): a video file "
+                    "with the sound in it. The edit uses the audio to pick "
+                    "takes and the picture for the corner window.",
+                    f"- [ ] **Read word for word.** At a `### PAUSE` line "
+                    f"({pauses} in all) stop talking and stay still for as "
+                    f"long as the screen needs. It doesn't matter how long: "
+                    f"the edit holds the screencast for its real length and "
+                    f"fades your picture out until you speak again.", ""]
+        else:
+            out += ["- [ ] Save it as **`vo.wav`**.", ""]
         n += 1
     out += [f"## {n}. The retake habit", "",
             "- Fluffed a line? Say **\"retake cut\"** clearly, pause, then go again "
@@ -155,8 +172,16 @@ def pack(director_path: Path) -> str:
                 f"seconds spare at both ends, and **save it with its cue ID in the "
                 f"name** (the suggested name is fine; `b05.sr1 users page.mov` works "
                 f"too).", ""]
+        if pip:
+            out += ["**The times below are minimums.** Take as long as the "
+                    "action needs, and let it run a few seconds past the last "
+                    "click. The edit stretches the voiceover segment to the "
+                    "real length of your recording, so a long screencast is "
+                    "fine and a short one leaves the picture running out "
+                    "before you finish speaking.", ""]
         for c in caps:
-            length = f"~{c['seconds']:.0f}s on screen" if c["seconds"] else "length: see brief"
+            length = (f"{'at least ' if pip else '~'}{c['seconds']:.0f}s on screen"
+                      if c["seconds"] else "length: see brief")
             where = f"{c['segment']}, {c['mode'].upper()}" if c["segment"] else "?"
             out += [f"- [ ] **`{c['id']}`** ({'screen recording' if c['kind'] == 'sr' else 'b-roll'}, "
                     f"{length}, {where}) → `{suggested_name(c)}`",
@@ -203,7 +228,7 @@ def rel_to(p: Path, base: Path) -> str:
         return str(p.resolve())
 
 
-def scan(folder: Path, director_path: Path) -> dict:
+def scan(folder: Path, director_path: Path, pip: bool = False) -> dict:
     info = captures(director_path)
     has_vo = any(s["mode"] == "vo" for s in info["segments"])
     files = media(folder)
@@ -231,6 +256,12 @@ def scan(folder: Path, director_path: Path) -> dict:
         if len(got) == 1:
             if role == "vo":
                 body["vo"] = {"audio": rel_to(got[0], folder)}
+                if pip and got[0].suffix.lower() in VIDEO:
+                    body["vo"]["video"] = rel_to(got[0], folder)
+                elif pip:
+                    questions.append(f"{rel_to(got[0], folder)} is audio only: "
+                                     f"the picture-in-picture workflow needs "
+                                     f"the voiceover filmed (vo.mp4 or vo.mov)")
             else:
                 body["th"][role] = rel_to(got[0], folder)
         elif len(got) > 1:
@@ -281,6 +312,7 @@ def check_draft(body: dict, base: Path, director_path: Path) -> list[str]:
     if has_vo and not (body.get("vo") or {}).get("audio"):
         errs.append("the plan has voiceover segments: vo.audio is required")
     exists("vo.audio", (body.get("vo") or {}).get("audio"))
+    exists("vo.video", (body.get("vo") or {}).get("video"))
     for cid, p in (body.get("assets") or {}).items():
         if cid not in info["sr_br_ids"]:
             errs.append(f"assets.{cid}: not a screen recording or b-roll cue of "
@@ -323,10 +355,14 @@ def main() -> None:
     p = sub.add_parser("pack")
     p.add_argument("--director", type=Path, required=True)
     p.add_argument("-o", "--output", type=Path)
+    p.add_argument("--pip", action="store_true",
+                   help="picture-in-picture workflow wording and checks")
     s = sub.add_parser("scan")
     s.add_argument("folder", type=Path)
     s.add_argument("--director", type=Path, required=True)
     s.add_argument("-o", "--output", type=Path)
+    s.add_argument("--pip", action="store_true",
+                   help="the voiceover must be a video file")
     w = sub.add_parser("write")
     w.add_argument("draft", type=Path)
     w.add_argument("--director", type=Path, required=True)
@@ -334,14 +370,14 @@ def main() -> None:
     args = ap.parse_args()
     try:
         if args.cmd == "pack":
-            text = pack(args.director)
+            text = pack(args.director, args.pip)
             if args.output:
                 args.output.write_text(text)
                 print(f"Wrote {args.output}")
             else:
                 print(text)
         elif args.cmd == "scan":
-            r = scan(args.folder, args.director)
+            r = scan(args.folder, args.director, args.pip)
             out = args.output or args.folder / "shoot.draft.json"
             out.write_text(json.dumps({**r["body"], "questions": r["questions"]},
                                       indent=1) + "\n")

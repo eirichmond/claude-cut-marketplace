@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -90,6 +91,25 @@ class ThTimeline:
     def frames(self) -> int:
         off, _, dur = self.clips[-1]
         return round((off + dur) * self.fps)
+
+
+def media_seconds(path: Path) -> Fraction | None:
+    """Length of a media file in seconds, or None if ffprobe can't tell."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                        "format=duration", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True)
+    try:
+        return Fraction(r.stdout.strip()).limit_denominator(10**6)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def share_out(total: int, weights: list[float]) -> list[int]:
+    """Split total frames across weights; the last one takes the rounding."""
+    whole = sum(weights)
+    out = [int(total * w / whole) for w in weights]
+    out[-1] += total - sum(out)
+    return out
 
 
 # --- one recording (TH or VO) ------------------------------------------------
@@ -237,6 +257,13 @@ def conform(args) -> tuple[dict, list, list]:
     expected = {s["id"] for s in segments}
     seg_by_id = {s["id"]: s for s in segments}
 
+    shoot, shoot_dir = {}, Path.cwd()
+    if args.pip:
+        if not args.shoot:
+            return {}, ["--pip needs --shoot (shoot.json), to read the real "
+                        "screencast lengths"], warnings
+        shoot, shoot_dir = load(args.shoot), Path(args.shoot).parent
+
     th_tl = ThTimeline.read(args.th_fcpxml) if args.th_fcpxml else None
     fps = th_tl.fps if th_tl else Fraction(args.fps)
     recordings, inputs = {}, {"director": input_ref(args.director, args.out.parent),
@@ -326,6 +353,58 @@ def conform(args) -> tuple[dict, list, list]:
     def frames(seconds: float) -> int:
         return round(Fraction(seconds).limit_denominator(10**6) * fps)
 
+    seg_holds: dict[str, list] = {}
+
+    def pip_extra(seg, rec, src, speech: int) -> list:
+        """Picture-in-picture: the bed's real screencast may run longer than
+        the voiceover. Returns [(source time, frames, after sentence, frame
+        offset in the segment)]: silent holds where the screencast carries on."""
+        bed = next((c for c in cues if c["placement"] == "bed"
+                    and c["kind"] in ("sr", "br")
+                    and cue_seg[c["id"]] == seg["id"]), None)
+        if not bed:
+            return []
+        rel = (shoot.get("assets") or {}).get(bed["id"])
+        path = (shoot_dir / rel) if rel else None
+        if not path or not path.exists():
+            warnings.append(f"{seg['id']}: {bed['id']} isn't captured yet, so "
+                            f"no time was added for the screencast; run "
+                            f"conform again once it's in shoot.json")
+            return []
+        secs = media_seconds(path)
+        if secs is None:
+            warnings.append(f"{seg['id']}: couldn't read the length of "
+                            f"{path.name}; no time added")
+            return []
+        have = frames(secs)
+        if have <= speech:
+            if have < speech:
+                warnings.append(f"{seg['id']}: {path.name} is "
+                                f"{float(secs):.1f}s but the voiceover runs "
+                                f"{speech / float(fps):.1f}s; the picture "
+                                f"runs out before the voiceover ends")
+            return []
+        pauses = seg.get("pauses") or [{"after": seg["sentences"][1]}]
+        ws, kinds = [], []
+        for p in sorted(pauses, key=lambda p: p["after"]):
+            words = rec.n_words.get(p["after"])
+            t = words[-1]["end"] if words else None
+            if t is None:
+                warnings.append(f"{seg['id']}: pause after sentence "
+                                f"{p['after']} is on a sentence that wasn't "
+                                f"timed; moved to the end of the segment")
+                t = rec.windows[seg["id"]][1]
+            kinds.append((t, p["after"]))
+            ws.append(float(p.get("weight", 1)))
+        shares = share_out(have - speech, ws)
+        out = []
+        for (t, n), h in zip(kinds, shares):
+            if h < 1:
+                continue
+            pos = sum(frames(min(max(t, a), b)) - frames(a) for a, b in src)
+            out.append((t, h, n, pos))
+        return out
+
     out_segments, cue_tl, seg_tl, cursor = [], {}, {}, 0
     for seg in segments:
         for c in inserts["insert_before"].get(seg["id"], []):
@@ -346,6 +425,17 @@ def conform(args) -> tuple[dict, list, list]:
             length = b - a
         else:
             length = sum(frames(e) - frames(s) for s, e in src)
+            if args.pip:
+                extra = pip_extra(seg, rec, src, length)
+                if extra:
+                    holds = []
+                    for t, h, n, rel in extra:
+                        holds.append({"at": cursor + rel + sum(
+                            x["frames"] for x in holds), "frames": h,
+                            "after": n})
+                        seg_holds.setdefault(seg["id"], []).append((t, h))
+                    entry["holds"] = holds
+                    length += sum(h for _, h, _, _ in extra)
         entry["tl"] = [cursor, cursor + length]
         seg_tl[seg["id"]] = entry["tl"]
         cursor += length
@@ -366,7 +456,8 @@ def conform(args) -> tuple[dict, list, list]:
         else:
             pos = sum(frames(min(max(t, s), en)) - frames(s)
                       for s, en in e["source"]["ranges"])
-            f = a + pos
+            f = a + pos + sum(h for th_, h in seg_holds.get(sid, [])
+                              if t > th_ + 1e-6)
         return max(a, min(b, f))
 
     def frame_at(mode: str, t: float, fallback: str) -> int:
@@ -540,6 +631,12 @@ def conform(args) -> tuple[dict, list, list]:
         if m:
             markers.append({"tl": seg_tl[m.group(3)][0], "kind": "check",
                             "name": f"CHECK split {m.group(2)}/{m.group(3)}"})
+    for e in out_segments:
+        for h in e.get("holds", []):
+            markers.append({"tl": h["at"], "kind": "note",
+                            "name": f"HOLD {e['id']}: {h['frames'] / float(fps):.1f}s "
+                                    f"of screencast after sentence {h['after']}, "
+                                    f"voiceover silent, PiP out"})
     markers.sort(key=lambda m: m["tl"])
 
     if errors:
@@ -574,6 +671,12 @@ def main() -> None:
     ap.add_argument("--segments", help="only these beats, e.g. b01-b08")
     ap.add_argument("--allow-missing", action="store_true",
                     help="warn instead of failing when a sentence wasn't found")
+    ap.add_argument("--pip", action="store_true",
+                    help="picture-in-picture workflow: stretch each VO "
+                         "segment to its screencast's real length, at the "
+                         "director's pauses")
+    ap.add_argument("--shoot", type=Path,
+                    help="shoot.json, for the real screencast lengths (--pip)")
     ap.add_argument("--fps", type=int, default=25,
                     help="timeline rate when there are no talking heads")
     args = ap.parse_args()
